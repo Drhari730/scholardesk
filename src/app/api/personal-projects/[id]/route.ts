@@ -1,10 +1,13 @@
 import { NextRequest, NextResponse } from "next/server";
 import { prisma } from "@/lib/prisma";
 import { manuscriptProgress } from "@/lib/constants";
+import { formatBudget, notifyTeam } from "@/lib/personal-teams";
 
 export async function PATCH(req: NextRequest, { params }: { params: Promise<{ id: string }> }) {
   const { id } = await params;
   const body = await req.json().catch(() => ({}));
+
+  const existing = await prisma.personalProject.findUnique({ where: { id } });
 
   const data: {
     title?: string;
@@ -19,6 +22,9 @@ export async function PATCH(req: NextRequest, { params }: { params: Promise<{ id
     dueDate?: Date | null;
     checklist?: string | null;
     notes?: string | null;
+    teamId?: string | null;
+    budget?: number | null;
+    currency?: string;
   } = {};
   if (body.title !== undefined) data.title = String(body.title).trim();
   if (body.description !== undefined) data.description = body.description || null;
@@ -38,8 +44,27 @@ export async function PATCH(req: NextRequest, { params }: { params: Promise<{ id
   if (body.dueDate !== undefined) data.dueDate = body.dueDate ? new Date(body.dueDate) : null;
   if (body.checklist !== undefined) data.checklist = body.checklist ?? null;
   if (body.notes !== undefined) data.notes = body.notes || null;
+  if (body.teamId !== undefined) data.teamId = body.teamId || null;
+  if (body.currency !== undefined) data.currency = body.currency || "INR";
+  if (body.budget !== undefined) {
+    data.budget =
+      body.budget !== "" && body.budget !== null && !isNaN(Number(body.budget)) ? Number(body.budget) : null;
+  }
 
   const project = await prisma.personalProject.update({ where: { id }, data });
+
+  // Notify team members when the project is newly assigned to a team
+  const newTeamId = data.teamId;
+  if (newTeamId && newTeamId !== (existing?.teamId ?? null) && body.notifyTeam !== false) {
+    await notifyTeam(
+      newTeamId,
+      project.title,
+      project.description,
+      formatBudget(project.budget, project.currency),
+      "added"
+    );
+  }
+
   return NextResponse.json(project);
 }
 

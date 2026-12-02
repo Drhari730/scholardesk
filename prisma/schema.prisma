@@ -27,6 +27,7 @@ model Person {
   reminders      Reminder[]
   portalMessages PortalMessage[]
   personalProjects PersonalProject[]
+  personalTeams  PersonalTeamMember[]
   theses         Thesis[]
 }
 
@@ -372,12 +373,41 @@ model PersonalProject {
   dueDate     DateTime?
   checklist   String?
   notes       String?
+  budget      Float?
+  currency    String?   @default("INR")
+  teamId      String?
   createdById String?
   createdByName String?
   createdAt   DateTime  @default(now())
   updatedAt   DateTime  @updatedAt
 
-  createdBy Person? @relation(fields: [createdById], references: [id], onDelete: SetNull)
+  createdBy Person?       @relation(fields: [createdById], references: [id], onDelete: SetNull)
+  team      PersonalTeam? @relation(fields: [teamId], references: [id], onDelete: SetNull)
 
   @@index([createdById])
+  @@index([teamId])
+}
+
+/** A named team (e.g. "Team 1") grouping personal projects and members. */
+model PersonalTeam {
+  id        String   @id @default(cuid())
+  name      String
+  createdAt DateTime @default(now())
+  updatedAt DateTime @updatedAt
+
+  members  PersonalTeamMember[]
+  projects PersonalProject[]
+}
+
+model PersonalTeamMember {
+  id       String   @id @default(cuid())
+  teamId   String
+  personId String
+  joinedAt DateTime @default(now())
+
+  team   PersonalTeam @relation(fields: [teamId], references: [id], onDelete: Cascade)
+  person Person       @relation(fields: [personId], references: [id], onDelete: Cascade)
+
+  @@unique([teamId, personId])
+  @@index([personId])
 }

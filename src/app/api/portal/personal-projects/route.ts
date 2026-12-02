@@ -14,16 +14,30 @@ async function requireMember(req: NextRequest) {
   return person;
 }
 
-// A portal member's own personal projects
+// A portal member's own personal projects + projects from teams they belong to
 export async function GET(req: NextRequest) {
   const person = await requireMember(req);
   if (!person) return NextResponse.json({ error: "Unauthorized" }, { status: 401 });
 
-  const projects = await prisma.personalProject.findMany({
+  const own = await prisma.personalProject.findMany({
     where: { createdById: person.id },
     orderBy: [{ status: "asc" }, { updatedAt: "desc" }],
   });
-  return NextResponse.json(projects);
+
+  const memberships = await prisma.personalTeamMember.findMany({
+    where: { personId: person.id },
+    select: { teamId: true },
+  });
+  const teamIds = memberships.map((m) => m.teamId);
+  const team = teamIds.length
+    ? await prisma.personalProject.findMany({
+        where: { teamId: { in: teamIds } },
+        orderBy: [{ status: "asc" }, { updatedAt: "desc" }],
+        include: { team: { select: { name: true } } },
+      })
+    : [];
+
+  return NextResponse.json({ own, team });
 }
 
 // Create + auto-share into the admin's folder

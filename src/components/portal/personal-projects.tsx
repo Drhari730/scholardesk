@@ -1,7 +1,7 @@
 "use client";
 
 import { useEffect, useState, useCallback } from "react";
-import { Plus, Target, Trash2, Calendar, Check, X, Loader2, Share2 } from "lucide-react";
+import { Plus, Target, Trash2, Calendar, Check, X, Loader2, Share2, Users, IndianRupee } from "lucide-react";
 import { Button } from "@/components/ui/button";
 import { Card, CardContent } from "@/components/ui/card";
 import { Badge } from "@/components/ui/badge";
@@ -37,10 +37,22 @@ interface Project {
   journal: string | null;
   dueDate: string | null;
   checklist: string | null;
+  budget?: number | null;
+  currency?: string | null;
+}
+
+interface TeamProject extends Project {
+  team?: { name: string } | null;
 }
 
 function meta<T extends { value: string; label: string; color: string }>(list: readonly T[], value: string) {
   return list.find((s) => s.value === value) ?? list[0];
+}
+
+function fmtBudget(budget?: number | null, currency?: string | null) {
+  if (budget === null || budget === undefined) return null;
+  const sym = (currency ?? "INR") === "INR" ? "₹" : `${currency} `;
+  return `${sym}${budget.toLocaleString("en-IN")}`;
 }
 
 function parseChecklist(raw: string | null): ChecklistItem[] {
@@ -54,7 +66,8 @@ function parseChecklist(raw: string | null): ChecklistItem[] {
 }
 
 export function PortalPersonalProjects() {
-  const [projects, setProjects] = useState<Project[] | null>(null);
+  const [own, setOwn] = useState<Project[] | null>(null);
+  const [teamProjects, setTeamProjects] = useState<TeamProject[]>([]);
   const [showForm, setShowForm] = useState(false);
   const [saving, setSaving] = useState(false);
   const [newKind, setNewKind] = useState<"MANUSCRIPT" | "GENERAL">("MANUSCRIPT");
@@ -63,10 +76,17 @@ export function PortalPersonalProjects() {
   const load = useCallback(async () => {
     try {
       const r = await fetch("/api/portal/personal-projects", { credentials: "include" });
-      if (r.ok) setProjects(await r.json());
-      else setProjects([]);
+      if (r.ok) {
+        const d = await r.json();
+        setOwn(Array.isArray(d.own) ? d.own : []);
+        setTeamProjects(Array.isArray(d.team) ? d.team : []);
+      } else {
+        setOwn([]);
+        setTeamProjects([]);
+      }
     } catch {
-      setProjects([]);
+      setOwn([]);
+      setTeamProjects([]);
     }
   }, []);
 
@@ -237,15 +257,15 @@ export function PortalPersonalProjects() {
         </Card>
       )}
 
-      {projects === null ? (
+      {own === null ? (
         <p className="text-sm text-slate-400">Loading…</p>
-      ) : projects.length === 0 ? (
+      ) : own.length === 0 ? (
         <p className="text-sm text-slate-400">
           No personal projects yet. Tap <strong>New</strong> to create one — it will be shared with Dr. Hari.
         </p>
       ) : (
         <div className="space-y-3">
-          {projects.map((p) => {
+          {own.map((p) => {
             const statusMeta = meta(STATUSES, p.status);
             const prioMeta = meta(PRIORITIES, p.priority);
             const items = parseChecklist(p.checklist);
@@ -390,6 +410,56 @@ export function PortalPersonalProjects() {
               </Card>
             );
           })}
+        </div>
+      )}
+
+      {teamProjects.length > 0 && (
+        <div className="mt-6">
+          <h2 className="mb-1 flex items-center gap-2 text-lg font-semibold text-slate-800">
+            <Users className="h-5 w-5 text-teal-600" /> Team Projects
+          </h2>
+          <p className="mb-3 text-xs text-slate-500">Projects shared with your team by Dr. Hari Prakash.</p>
+          <div className="space-y-3">
+            {teamProjects.map((p) => {
+              const statusMeta = meta(STATUSES, p.status);
+              const prioMeta = meta(PRIORITIES, p.priority);
+              const budget = fmtBudget(p.budget, p.currency);
+              return (
+                <Card key={p.id}>
+                  <CardContent className="space-y-2 p-4">
+                    <div className="flex items-start justify-between gap-2">
+                      <p className="font-semibold text-slate-900">{p.title}</p>
+                      {p.team?.name && <Badge className="bg-indigo-100 text-indigo-700">{p.team.name}</Badge>}
+                    </div>
+                    {p.description && <p className="text-sm text-slate-600">{p.description}</p>}
+                    <div className="flex flex-wrap items-center gap-2">
+                      <Badge className={statusMeta.color}>{statusMeta.label}</Badge>
+                      <Badge className={prioMeta.color}>{prioMeta.label}</Badge>
+                      {budget && (
+                        <Badge className="flex items-center gap-0.5 bg-emerald-100 text-emerald-700">
+                          <IndianRupee className="h-3 w-3" /> {budget.replace("₹", "")}
+                        </Badge>
+                      )}
+                      {p.dueDate && (
+                        <span className="flex items-center gap-1 text-xs text-slate-400">
+                          <Calendar className="h-3 w-3" /> {formatDate(p.dueDate)}
+                        </span>
+                      )}
+                    </div>
+                    <div>
+                      <div className="mb-1 flex items-center justify-between text-xs text-slate-500">
+                        <span>Progress</span>
+                        <span>{p.progress}%</span>
+                      </div>
+                      <div className="h-2 w-full overflow-hidden rounded-full bg-slate-100">
+                        <div className="h-full rounded-full bg-teal-600 transition-all" style={{ width: `${p.progress}%` }} />
+                      </div>
+                    </div>
+                  </CardContent>
+                </Card>
+              );
+            })}
+          </div>
         </div>
       )}
     </section>

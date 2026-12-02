@@ -577,6 +577,35 @@ export function personalProjectAccessEmail(params: {
   };
 }
 
+export function teamProjectEmail(params: {
+  memberName: string;
+  teamName: string;
+  projectTitle: string;
+  description?: string | null;
+  budget?: string | null;
+  action?: string; // "added" | "updated"
+  supervisorName?: string;
+}) {
+  const supervisor = params.supervisorName ?? "Dr. Hari Prakash";
+  const verb = params.action === "updated" ? "updated a project in" : "added a new project to";
+  const content = `
+    <p style="margin:0 0 16px;color:#334155;font-size:16px;">Dear <strong>${escapeHtml(params.memberName)}</strong>,</p>
+    <p style="margin:0 0 20px;color:#475569;font-size:15px;line-height:1.6;">
+      ${supervisor} ${verb} your team <strong>${escapeHtml(params.teamName)}</strong>:
+    </p>
+    <div style="background:#f0fdfa;border-left:4px solid #0d9488;border-radius:8px;padding:20px;margin-bottom:24px;">
+      <p style="margin:0 0 8px;color:#0f5c5c;font-size:17px;font-weight:600;">${escapeHtml(params.projectTitle)}</p>
+      ${params.budget ? `<p style="margin:0 0 8px;color:#0f5c5c;font-size:15px;"><strong>Budget:</strong> ${escapeHtml(params.budget)}</p>` : ""}
+      ${params.description ? `<p style="margin:0;color:#475569;font-size:14px;line-height:1.6;">${escapeHtml(params.description)}</p>` : ""}
+    </div>
+    <p style="margin:0;color:#475569;font-size:14px;">Open your Team Portal to see the project details and track progress.</p>
+  `;
+  return {
+    subject: `${params.teamName}: ${params.projectTitle}`,
+    html: baseTemplate(content),
+  };
+}
+
 export function portalMovedEmail(params: {
   name: string;
   magicLoginUrl: string;

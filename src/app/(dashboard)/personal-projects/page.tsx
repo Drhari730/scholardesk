@@ -1,7 +1,7 @@
 "use client";
 
 import { useState } from "react";
-import { Plus, Trash2, Calendar, Check, X, Users, UserCheck } from "lucide-react";
+import { Plus, Trash2, Calendar, Check, X, Users, UserCheck, Layers } from "lucide-react";
 import { PageHeader, EmptyState } from "@/components/ui/page-header";
 import { Button } from "@/components/ui/button";
 import { Card, CardContent } from "@/components/ui/card";
@@ -43,9 +43,13 @@ interface PersonalProject {
   dueDate: string | null;
   checklist: string | null;
   notes: string | null;
+  budget: number | null;
+  currency: string | null;
+  teamId: string | null;
   createdById: string | null;
   createdByName: string | null;
   createdBy: { id: string; name: string } | null;
+  team: { id: string; name: string } | null;
 }
 
 interface TeamPerson {
@@ -55,6 +59,19 @@ interface TeamPerson {
   role: string;
   portalEnabled: boolean;
   personalProjectMember: boolean;
+}
+
+interface Team {
+  id: string;
+  name: string;
+  members: { id: string; person: { id: string; name: string; email: string | null; portalEnabled: boolean } }[];
+  _count: { projects: number };
+}
+
+function fmtBudget(budget: number | null, currency: string | null) {
+  if (budget === null || budget === undefined) return null;
+  const sym = (currency ?? "INR") === "INR" ? "₹" : `${currency} `;
+  return `${sym}${budget.toLocaleString("en-IN")}`;
 }
 
 function meta<T extends { value: string; label: string; color: string }>(list: readonly T[], value: string) {
@@ -74,13 +91,41 @@ function parseChecklist(raw: string | null): ChecklistItem[] {
 export default function PersonalProjectsPage() {
   const { data: projects, loading, refetch } = useFetch<PersonalProject[]>("/api/personal-projects");
   const { data: team, refetch: refetchTeam } = useFetch<TeamPerson[]>("/api/personal-projects/team");
+  const { data: teams, refetch: refetchTeams } = useFetch<Team[]>("/api/personal-teams");
   const [showForm, setShowForm] = useState(false);
   const [showTeam, setShowTeam] = useState(false);
+  const [showTeams, setShowTeams] = useState(false);
+  const [newTeamName, setNewTeamName] = useState("");
+  const [expandedTeam, setExpandedTeam] = useState<string | null>(null);
+  const [teamFilter, setTeamFilter] = useState<string>("all");
   const [teamMsg, setTeamMsg] = useState("");
   const [filter, setFilter] = useState<"all" | "ACTIVE" | "ON_HOLD" | "COMPLETED" | "ARCHIVED">("all");
   const [author, setAuthor] = useState<"all" | "mine" | "team">("all");
   const [newKind, setNewKind] = useState<"MANUSCRIPT" | "GENERAL">("MANUSCRIPT");
   const [newItem, setNewItem] = useState<Record<string, string>>({});
+
+  async function createTeam() {
+    const name = newTeamName.trim();
+    if (!name) return;
+    await apiPost("/api/personal-teams", { name });
+    setNewTeamName("");
+    refetchTeams();
+  }
+  async function deleteTeam(id: string) {
+    if (!confirm("Delete this team? Its projects stay but become unassigned.")) return;
+    await apiDelete(`/api/personal-teams/${id}`);
+    refetchTeams();
+    refetch();
+  }
+  async function toggleTeamMember(teamId: string, personId: string, isMember: boolean) {
+    if (isMember) {
+      await apiDelete(`/api/personal-teams/${teamId}/members?personId=${personId}`);
+    } else {
+      await apiPost(`/api/personal-teams/${teamId}/members`, { personId });
+    }
+    refetchTeams();
+    refetchTeam();
+  }
 
   async function toggleMember(personId: string, member: boolean) {
     const res = await apiPatch("/api/personal-projects/team", { personId, member });
@@ -151,6 +196,8 @@ export default function PersonalProjectsPage() {
     if (filter !== "all" && p.status !== filter) return false;
     if (author === "mine" && p.createdById) return false;
     if (author === "team" && !p.createdById) return false;
+    if (teamFilter === "none" && p.teamId) return false;
+    if (teamFilter !== "all" && teamFilter !== "none" && p.teamId !== teamFilter) return false;
     return true;
   });
   const activeCount = projects?.filter((p) => p.status === "ACTIVE").length ?? 0;
@@ -163,11 +210,109 @@ export default function PersonalProjectsPage() {
         title="Personal Projects"
         description="Your private workspace — personal goals and projects, separate from research and teaching."
         action={
-          <div className="flex gap-2">
+          <div className="flex flex-wrap gap-2">
+          <DialogRoot open={showTeams} onOpenChange={setShowTeams}>
+            <DialogTrigger asChild>
+              <Button variant="outline">
+                <Layers className="h-4 w-4" /> Teams{teams?.length ? ` (${teams.length})` : ""}
+              </Button>
+            </DialogTrigger>
+            <DialogContent title="Project Teams">
+              <p className="mb-3 text-sm text-slate-500">
+                Create named teams, add members, then assign projects to a team. Every team member is emailed
+                when a project is added to their team.
+              </p>
+              <div className="mb-3 flex gap-2">
+                <Input
+                  value={newTeamName}
+                  onChange={(e) => setNewTeamName(e.target.value)}
+                  placeholder="New team name (e.g. Team 1)"
+                  onKeyDown={(e) => {
+                    if (e.key === "Enter") {
+                      e.preventDefault();
+                      createTeam();
+                    }
+                  }}
+                />
+                <Button type="button" onClick={createTeam}>Create</Button>
+              </div>
+              <div className="max-h-96 space-y-2 overflow-y-auto">
+                {!teams?.length ? (
+                  <p className="text-sm text-slate-400">No teams yet. Create one above.</p>
+                ) : (
+                  teams.map((t) => {
+                    const memberIds = new Set(t.members.map((m) => m.person.id));
+                    const expanded = expandedTeam === t.id;
+                    return (
+                      <div key={t.id} className="rounded-xl border border-slate-100 p-3">
+                        <div className="flex items-center justify-between gap-2">
+                          <div className="min-w-0">
+                            <p className="truncate font-medium text-slate-800">{t.name}</p>
+                            <p className="text-xs text-slate-400">
+                              {t.members.length} member{t.members.length !== 1 ? "s" : ""} · {t._count.projects} project
+                              {t._count.projects !== 1 ? "s" : ""}
+                            </p>
+                          </div>
+                          <div className="flex items-center gap-1">
+                            <Button
+                              size="sm"
+                              variant="outline"
+                              className="h-7 text-xs"
+                              onClick={() => setExpandedTeam(expanded ? null : t.id)}
+                            >
+                              {expanded ? "Done" : "Members"}
+                            </Button>
+                            <button
+                              onClick={() => deleteTeam(t.id)}
+                              className="rounded-lg p-1.5 text-red-400 hover:bg-red-50"
+                              aria-label="Delete team"
+                            >
+                              <Trash2 className="h-4 w-4" />
+                            </button>
+                          </div>
+                        </div>
+                        {expanded && (
+                          <div className="mt-2 max-h-48 space-y-1 overflow-y-auto border-t border-slate-100 pt-2">
+                            {!team?.length ? (
+                              <p className="text-xs text-slate-400">Add people in the People section first.</p>
+                            ) : (
+                              team.map((person) => {
+                                const isMember = memberIds.has(person.id);
+                                return (
+                                  <div
+                                    key={person.id}
+                                    className="flex items-center justify-between gap-2 rounded-lg px-2 py-1 hover:bg-slate-50"
+                                  >
+                                    <span className="truncate text-sm text-slate-700">
+                                      {person.name}
+                                      {person.portalEnabled ? "" : " · no portal"}
+                                    </span>
+                                    <button
+                                      type="button"
+                                      onClick={() => toggleTeamMember(t.id, person.id, isMember)}
+                                      className={`shrink-0 rounded px-2 py-1 text-xs font-medium ${
+                                        isMember ? "bg-teal-600 text-white" : "bg-slate-100 text-slate-600 hover:bg-slate-200"
+                                      }`}
+                                    >
+                                      {isMember ? "✓ In team" : "Add"}
+                                    </button>
+                                  </div>
+                                );
+                              })
+                            )}
+                          </div>
+                        )}
+                      </div>
+                    );
+                  })
+                )}
+              </div>
+            </DialogContent>
+          </DialogRoot>
           <DialogRoot open={showTeam} onOpenChange={setShowTeam}>
             <DialogTrigger asChild>
               <Button variant="outline">
-                <Users className="h-4 w-4" /> Team{teamCount > 0 ? ` (${teamCount})` : ""}
+                <Users className="h-4 w-4" /> Members{teamCount > 0 ? ` (${teamCount})` : ""}
               </Button>
             </DialogTrigger>
             <DialogContent title="Personal Projects Team">
@@ -294,10 +439,26 @@ export default function PersonalProjectsPage() {
                     </Select>
                   </div>
                 </div>
+                <div className="grid grid-cols-2 gap-3">
+                  <div>
+                    <Label>Team (optional)</Label>
+                    <Select name="teamId" className="mt-1" defaultValue="">
+                      <option value="">No team</option>
+                      {teams?.map((t) => (
+                        <option key={t.id} value={t.id}>{t.name}</option>
+                      ))}
+                    </Select>
+                  </div>
+                  <div>
+                    <Label>Budget ₹ (optional)</Label>
+                    <Input name="budget" type="number" min="0" step="any" className="mt-1" placeholder="e.g. 50000" />
+                  </div>
+                </div>
                 <div>
                   <Label>Notes</Label>
                   <Textarea name="notes" className="mt-1" rows={2} />
                 </div>
+                <p className="text-xs text-slate-400">Assigning a team emails all its members with the project &amp; budget.</p>
                 <Button type="submit" className="w-full">Create Project</Button>
               </form>
             </DialogContent>
@@ -320,6 +481,19 @@ export default function PersonalProjectsPage() {
           </button>
         ))}
       </div>
+
+      {teams && teams.length > 0 && (
+        <div className="mb-4 flex flex-wrap items-center gap-2">
+          <span className="text-xs font-medium text-slate-500">Team:</span>
+          <Select value={teamFilter} onChange={(e) => setTeamFilter(e.target.value)} className="h-8 w-auto text-xs">
+            <option value="all">All teams</option>
+            <option value="none">No team</option>
+            {teams.map((t) => (
+              <option key={t.id} value={t.id}>{t.name}</option>
+            ))}
+          </Select>
+        </div>
+      )}
 
       {(sharedCount > 0 || teamCount > 0) && (
         <div className="mb-6 flex flex-wrap gap-2">
@@ -382,6 +556,10 @@ export default function PersonalProjectsPage() {
                       </Badge>
                     ) : (
                       <Badge className="bg-slate-100 text-slate-500">You</Badge>
+                    )}
+                    {p.team && <Badge className="bg-indigo-50 text-indigo-700">👥 {p.team.name}</Badge>}
+                    {p.budget != null && (
+                      <Badge className="bg-emerald-100 text-emerald-700">{fmtBudget(p.budget, p.currency)}</Badge>
                     )}
                     {p.kind === "MANUSCRIPT" && p.stage && (
                       <Badge className={meta(MANUSCRIPT_STAGES, p.stage).color}>
@@ -489,25 +667,49 @@ export default function PersonalProjectsPage() {
                     </Button>
                   </div>
 
-                  <div className="mt-auto flex items-center gap-2 border-t border-slate-100 pt-3">
-                    <Select
-                      value={p.status}
-                      onChange={(e) => patch(p.id, { status: e.target.value })}
-                      className="h-8 flex-1 text-xs"
-                    >
-                      {STATUSES.map((s) => (
-                        <option key={s.value} value={s.value}>{s.label}</option>
-                      ))}
-                    </Select>
-                    <Select
-                      value={p.priority}
-                      onChange={(e) => patch(p.id, { priority: e.target.value })}
-                      className="h-8 flex-1 text-xs"
-                    >
-                      {PRIORITIES.map((s) => (
-                        <option key={s.value} value={s.value}>{s.label}</option>
-                      ))}
-                    </Select>
+                  <div className="mt-auto space-y-2 border-t border-slate-100 pt-3">
+                    <div className="flex items-center gap-2">
+                      <Select
+                        value={p.teamId ?? ""}
+                        onChange={(e) => patch(p.id, { teamId: e.target.value || null })}
+                        className="h-8 flex-1 text-xs"
+                      >
+                        <option value="">No team</option>
+                        {teams?.map((t) => (
+                          <option key={t.id} value={t.id}>{t.name}</option>
+                        ))}
+                      </Select>
+                      <Input
+                        type="number"
+                        min="0"
+                        defaultValue={p.budget ?? ""}
+                        placeholder="Budget ₹"
+                        onBlur={(e) => {
+                          if (String(p.budget ?? "") !== e.target.value) patch(p.id, { budget: e.target.value });
+                        }}
+                        className="h-8 w-24 text-xs"
+                      />
+                    </div>
+                    <div className="flex items-center gap-2">
+                      <Select
+                        value={p.status}
+                        onChange={(e) => patch(p.id, { status: e.target.value })}
+                        className="h-8 flex-1 text-xs"
+                      >
+                        {STATUSES.map((s) => (
+                          <option key={s.value} value={s.value}>{s.label}</option>
+                        ))}
+                      </Select>
+                      <Select
+                        value={p.priority}
+                        onChange={(e) => patch(p.id, { priority: e.target.value })}
+                        className="h-8 flex-1 text-xs"
+                      >
+                        {PRIORITIES.map((s) => (
+                          <option key={s.value} value={s.value}>{s.label}</option>
+                        ))}
+                      </Select>
+                    </div>
                   </div>
                 </CardContent>
               </Card>
