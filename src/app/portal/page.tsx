@@ -36,6 +36,8 @@ interface PortalThesis {
   expectedEndDate: string | null;
   milestones: string | null;
   instructions: string | null;
+  synopsisDueDate: string | null;
+  studentUpdate: string | null;
 }
 
 interface PortalData {

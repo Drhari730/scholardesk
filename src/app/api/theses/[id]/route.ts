@@ -20,6 +20,7 @@ export async function PATCH(req: NextRequest, { params }: { params: Promise<{ id
     expectedEndDate?: Date | null;
     milestones?: string | null;
     instructions?: string | null;
+    synopsisDueDate?: Date | null;
     notes?: string | null;
   } = {};
   if (body.title !== undefined) data.title = String(body.title).trim();
@@ -39,6 +40,7 @@ export async function PATCH(req: NextRequest, { params }: { params: Promise<{ id
   if (body.expectedEndDate !== undefined) data.expectedEndDate = body.expectedEndDate ? new Date(body.expectedEndDate) : null;
   if (body.milestones !== undefined) data.milestones = body.milestones ?? null;
   if (body.instructions !== undefined) data.instructions = body.instructions || null;
+  if (body.synopsisDueDate !== undefined) data.synopsisDueDate = body.synopsisDueDate ? new Date(body.synopsisDueDate) : null;
   if (body.notes !== undefined) data.notes = body.notes || null;
 
   const thesis = await prisma.thesis.update({ where: { id }, data, include: { person: true } });

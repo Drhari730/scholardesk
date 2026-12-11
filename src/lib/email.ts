@@ -416,6 +416,48 @@ export function independenceDayEmail(params: { name: string; supervisorName?: st
   };
 }
 
+export function thesisInviteEmail(params: {
+  name: string;
+  degreeLabel: string;
+  loginUrl: string;
+  hasPortalAccess: boolean;
+  synopsisDueDate?: string | null;
+  supervisorName?: string;
+}) {
+  const supervisor = params.supervisorName ?? "Dr. Hari Prakash";
+  const content = `
+    <p style="margin:0 0 16px;color:#334155;font-size:16px;">Dear <strong>${escapeHtml(params.name)}</strong>,</p>
+    <p style="margin:0 0 20px;color:#475569;font-size:15px;line-height:1.6;">
+      ${escapeHtml(supervisor)} has set up your <strong>${escapeHtml(params.degreeLabel)} thesis tracker</strong> on ScholarDesk.
+      Please sign in and fill in your own details: your thesis title, your start and expected end dates, and a short note
+      on what is happening with your work right now.
+    </p>
+    ${
+      params.synopsisDueDate
+        ? `<div style="background:#fff7ed;border-left:4px solid #f97316;border-radius:8px;padding:16px;margin-bottom:20px;">
+             <p style="margin:0 0 4px;color:#9a3412;font-size:13px;font-weight:600;text-transform:uppercase;letter-spacing:1px;">Synopsis submission due</p>
+             <p style="margin:0;color:#9a3412;font-size:17px;font-weight:700;">${escapeHtml(params.synopsisDueDate)}</p>
+             <p style="margin:6px 0 0;color:#9a3412;font-size:13px;">Please aim to finish it well before this date.</p>
+           </div>`
+        : ""
+    }
+    <p style="margin:0 0 16px;text-align:center;">
+      <a href="${params.loginUrl}" style="display:inline-block;background:#0d9488;color:#ffffff;text-decoration:none;padding:14px 28px;border-radius:10px;font-size:15px;font-weight:600;">
+        Open My Thesis
+      </a>
+    </p>
+    ${
+      params.hasPortalAccess
+        ? `<p style="margin:0;color:#94a3b8;font-size:12px;text-align:center;">This sign-in link is valid for 90 days.</p>`
+        : `<p style="margin:0;color:#94a3b8;font-size:12px;text-align:center;">If this is your first time, ${escapeHtml(supervisor)} will share your portal login (email and PIN) separately.</p>`
+    }
+  `;
+  return {
+    subject: `Your thesis tracker is ready${params.synopsisDueDate ? ` (synopsis due ${params.synopsisDueDate})` : ""}`,
+    html: baseTemplate(content),
+  };
+}
+
 export function thesisUpdateEmail(params: {
   recipientName: string;
   actorName: string;

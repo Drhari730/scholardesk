@@ -36,9 +36,14 @@ interface Thesis {
   expectedEndDate: string | null;
   milestones: string | null;
   instructions: string | null;
+  synopsisDueDate: string | null;
+  studentUpdate: string | null;
+  studentUpdatedAt: string | null;
   notes: string | null;
   person?: { id: string; name: string; portalEnabled?: boolean } | null;
 }
+
+const PLACEHOLDER_TITLE = "Thesis title to be added by the student";
 
 interface PersonLite {
   id: string;
@@ -166,6 +171,7 @@ export default function ThesesPage() {
   const { data: theses, loading, refetch } = useFetch<Thesis[]>("/api/theses");
   const { data: people } = useFetch<PersonLite[]>("/api/people");
   const [showAdd, setShowAdd] = useState(false);
+  const [addNote, setAddNote] = useState("");
   const [addDegree, setAddDegree] = useState<"MASTERS" | "PHD">("MASTERS");
   const [filter, setFilter] = useState<"ALL" | "MASTERS" | "PHD">("ALL");
 
@@ -203,9 +209,15 @@ export default function ThesesPage() {
   async function createThesis(e: React.FormEvent<HTMLFormElement>) {
     e.preventDefault();
     const fd = new FormData(e.currentTarget);
-    await apiPost("/api/theses", Object.fromEntries(fd));
-    setShowAdd(false);
-    refetch();
+    setAddNote("");
+    try {
+      const res = await apiPost("/api/theses", Object.fromEntries(fd));
+      setAddNote(res?.emailNote ?? "Thesis created.");
+      setShowAdd(false);
+      refetch();
+    } catch {
+      setAddNote("Could not create the thesis. Choose a student, or type a student name and a title.");
+    }
   }
 
   function openEdit(t: Thesis) {
@@ -293,9 +305,9 @@ export default function ThesesPage() {
                   </p>
                 </div>
                 <div>
-                  <Label>Portal student (optional)</Label>
+                  <Label>Student</Label>
                   <Select name="personId" className="mt-1" defaultValue="">
-                    <option value="">Not linked — type a name below</option>
+                    <option value="">Not linked (type a name below)</option>
                     {people?.map((p) => (
                       <option key={p.id} value={p.id}>
                         {p.name}
@@ -304,16 +316,16 @@ export default function ThesesPage() {
                     ))}
                   </Select>
                   <p className="mt-1 text-xs text-slate-400">
-                    Link a person so they see this thesis & timeline in their Team Portal.
+                    Pick a student and they are emailed automatically. They fill in their own title, dates and progress in their Team Portal.
                   </p>
                 </div>
                 <div>
-                  <Label>Student name (if not linked)</Label>
+                  <Label>Student name (only if not picked above)</Label>
                   <Input name="studentName" className="mt-1" />
                 </div>
                 <div>
-                  <Label>Thesis title</Label>
-                  <Textarea name="title" required rows={2} className="mt-1" />
+                  <Label>Thesis title (optional if you picked a student)</Label>
+                  <Textarea name="title" rows={2} className="mt-1" placeholder="Leave blank to let the student add it" />
                 </div>
                 <div className="grid grid-cols-2 gap-3">
                   <div>
@@ -324,6 +336,13 @@ export default function ThesesPage() {
                     <Label>Expected end</Label>
                     <Input name="expectedEndDate" type="date" className="mt-1" />
                   </div>
+                </div>
+                <div>
+                  <Label>Synopsis submission due</Label>
+                  <Input name="synopsisDueDate" type="date" className="mt-1" />
+                  <p className="mt-1 text-xs text-slate-400">
+                    The synopsis step is placed early in the timeline and ends on this date. If left blank it defaults to 6 weeks after the start.
+                  </p>
                 </div>
                 <div>
                   <Label>Status</Label>
@@ -339,6 +358,15 @@ export default function ThesesPage() {
           </DialogRoot>
         }
       />
+
+      {addNote && (
+        <div className="mb-6 flex items-start justify-between gap-3 rounded-2xl border border-teal-200 bg-teal-50 px-4 py-3 text-sm text-teal-800">
+          <span>{addNote}</span>
+          <button onClick={() => setAddNote("")} className="shrink-0 text-teal-600 hover:text-teal-800" aria-label="Dismiss">
+            <X className="h-4 w-4" />
+          </button>
+        </div>
+      )}
 
       <div className="mb-6 flex flex-wrap gap-2">
         {([
@@ -382,10 +410,23 @@ export default function ThesesPage() {
                         <Badge className={st.color}>{st.label}</Badge>
                         {t.personId && <Badge className="bg-teal-50 text-teal-700">Portal linked</Badge>}
                       </div>
-                      <p className="mt-1 text-sm text-slate-600">{t.title}</p>
+                      {t.title === PLACEHOLDER_TITLE ? (
+                        <p className="mt-1 text-sm italic text-amber-700">Waiting for the student to add the thesis title</p>
+                      ) : (
+                        <p className="mt-1 text-sm text-slate-600">{t.title}</p>
+                      )}
                       <p className="mt-0.5 text-xs text-slate-400">
                         {t.startDate ? formatDate(t.startDate) : "—"} → {t.expectedEndDate ? formatDate(t.expectedEndDate) : "—"}
+                        {t.synopsisDueDate ? ` · Synopsis due ${formatDate(t.synopsisDueDate)}` : ""}
                       </p>
+                      {t.studentUpdate && (
+                        <div className="mt-2 rounded-lg border border-teal-100 bg-teal-50/60 p-2.5">
+                          <p className="text-[11px] font-semibold uppercase tracking-wide text-teal-800">
+                            Student update{t.studentUpdatedAt ? ` · ${formatDate(t.studentUpdatedAt)}` : ""}
+                          </p>
+                          <p className="mt-0.5 whitespace-pre-line text-sm text-slate-700">{t.studentUpdate}</p>
+                        </div>
+                      )}
                     </div>
                     <div className="flex shrink-0 items-center gap-1">
                       <Select

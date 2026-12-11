@@ -4,7 +4,7 @@ import { useEffect, useState } from "react";
 import { GraduationCap, CalendarDays, Download, Save, Loader2, Plus, X, Info, SlidersHorizontal, Paperclip } from "lucide-react";
 import { Card, CardContent } from "@/components/ui/card";
 import { Badge } from "@/components/ui/badge";
-import { Input, Select } from "@/components/ui/input";
+import { Input, Label, Select, Textarea } from "@/components/ui/input";
 import { Button } from "@/components/ui/button";
 import { formatDate } from "@/lib/utils";
 import { DEGREES, THESIS_STATUSES, MILESTONE_STATUSES } from "@/lib/constants";
@@ -23,6 +23,14 @@ interface Thesis {
   expectedEndDate: string | null;
   milestones: string | null;
   instructions?: string | null;
+  synopsisDueDate?: string | null;
+  studentUpdate?: string | null;
+}
+
+const PLACEHOLDER_TITLE = "Thesis title to be added by the student";
+
+function dayInput(s: string | null | undefined) {
+  return s ? s.slice(0, 10) : "";
 }
 
 function pick<T extends { value: string }>(list: readonly T[], v: string): T {
@@ -47,6 +55,14 @@ export function ThesisView({ thesis }: { thesis: Thesis }) {
   const [saving, setSaving] = useState(false);
   const [saved, setSaved] = useState("");
   const [files, setFiles] = useState<{ id: string; filename: string }[]>([]);
+  const [title, setTitle] = useState(thesis.title === PLACEHOLDER_TITLE ? "" : thesis.title);
+  const [startDate, setStartDate] = useState(dayInput(thesis.startDate));
+  const [endDate, setEndDate] = useState(dayInput(thesis.expectedEndDate));
+  const [note, setNote] = useState(thesis.studentUpdate ?? "");
+
+  const dueMs = thesis.synopsisDueDate ? new Date(thesis.synopsisDueDate).getTime() : null;
+  const daysLeft = dueMs ? Math.ceil((dueMs - Date.now()) / 864e5) : null;
+  const synopsisDone = ms.some((m) => /synopsis/i.test(m.title) && m.status === "DONE");
 
   useEffect(() => {
     if (!thesis.id) return;
@@ -93,7 +109,14 @@ export function ThesisView({ thesis }: { thesis: Thesis }) {
         method: "PATCH",
         credentials: "include",
         headers: { "Content-Type": "application/json" },
-        body: JSON.stringify({ milestones: JSON.stringify(ms), status }),
+        body: JSON.stringify({
+          milestones: JSON.stringify(ms),
+          status,
+          title,
+          startDate: startDate || null,
+          expectedEndDate: endDate || null,
+          studentUpdate: note,
+        }),
       });
       if (res.ok) {
         setDirty(false);
@@ -118,7 +141,16 @@ export function ThesisView({ thesis }: { thesis: Thesis }) {
           size="sm"
           variant="outline"
           className="gap-1"
-          onClick={() => openGanttPrint({ ...thesis, studentName: thesis.studentName ?? "", milestones: JSON.stringify(ms) })}
+          onClick={() =>
+            openGanttPrint({
+              ...thesis,
+              title: title || thesis.title,
+              startDate: startDate || null,
+              expectedEndDate: endDate || null,
+              studentName: thesis.studentName ?? "",
+              milestones: JSON.stringify(ms),
+            })
+          }
         >
           <Download className="h-3.5 w-3.5" /> Download timeline
         </Button>
@@ -140,13 +172,66 @@ export function ThesisView({ thesis }: { thesis: Thesis }) {
             </Select>
             <Badge className={st.color}>{st.label}</Badge>
           </div>
-          <p className="mt-2 font-medium text-slate-900">{thesis.title}</p>
-          {(thesis.startDate || thesis.expectedEndDate) && (
-            <p className="mt-1 flex items-center gap-1 text-xs text-slate-400">
-              <CalendarDays className="h-3.5 w-3.5" />
-              {thesis.startDate ? formatDate(thesis.startDate) : "—"} → {thesis.expectedEndDate ? formatDate(thesis.expectedEndDate) : "—"}
-            </p>
+          {dueMs !== null && (
+            <div
+              className={`mt-3 rounded-xl border p-3 ${
+                synopsisDone
+                  ? "border-emerald-200 bg-emerald-50"
+                  : daysLeft !== null && daysLeft < 0
+                  ? "border-red-200 bg-red-50"
+                  : daysLeft !== null && daysLeft <= 14
+                  ? "border-orange-200 bg-orange-50"
+                  : "border-slate-200 bg-slate-50"
+              }`}
+            >
+              <p className="flex items-center gap-1.5 text-xs font-semibold text-slate-700">
+                <CalendarDays className="h-3.5 w-3.5" /> Synopsis submission due {formatDate(thesis.synopsisDueDate as string)}
+              </p>
+              <p className="mt-0.5 text-xs text-slate-600">
+                {synopsisDone
+                  ? "Synopsis marked as done. Well done."
+                  : daysLeft !== null && daysLeft < 0
+                  ? `${Math.abs(daysLeft)} day${Math.abs(daysLeft) === 1 ? "" : "s"} overdue. Please submit as soon as you can.`
+                  : daysLeft === 0
+                  ? "Due today."
+                  : `${daysLeft} day${daysLeft === 1 ? "" : "s"} left. Please aim to finish early.`}
+              </p>
+            </div>
           )}
+
+          <div className="mt-3 space-y-3">
+            <div>
+              <Label>Thesis title</Label>
+              <Textarea
+                value={title}
+                onChange={(e) => { setTitle(e.target.value); setDirty(true); setSaved(""); }}
+                rows={2}
+                placeholder="Enter your thesis title"
+                className="mt-1"
+              />
+            </div>
+            <div className="grid grid-cols-2 gap-3">
+              <div>
+                <Label>Start date</Label>
+                <Input type="date" value={startDate} onChange={(e) => { setStartDate(e.target.value); setDirty(true); setSaved(""); }} className="mt-1" />
+              </div>
+              <div>
+                <Label>Expected end</Label>
+                <Input type="date" value={endDate} onChange={(e) => { setEndDate(e.target.value); setDirty(true); setSaved(""); }} className="mt-1" />
+              </div>
+            </div>
+            <div>
+              <Label>What is happening with your thesis right now?</Label>
+              <Textarea
+                value={note}
+                onChange={(e) => { setNote(e.target.value); setDirty(true); setSaved(""); }}
+                rows={3}
+                placeholder="A short update: what you have done, what you are working on, anything blocking you."
+                className="mt-1"
+                maxLength={3000}
+              />
+            </div>
+          </div>
 
           {thesis.instructions && (
             <div className="mt-3 rounded-xl border border-blue-100 bg-blue-50/60 p-3">

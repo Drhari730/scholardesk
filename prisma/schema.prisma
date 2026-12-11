@@ -346,6 +346,9 @@ model Thesis {
   expectedEndDate DateTime?
   milestones      String?   // JSON array of { id, title, start, end, status }
   instructions    String?
+  synopsisDueDate DateTime?
+  studentUpdate   String?   // student's own "what's happening" note
+  studentUpdatedAt DateTime?
   notes           String?
   createdAt       DateTime  @default(now())
   updatedAt       DateTime  @updatedAt
