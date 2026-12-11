@@ -23,7 +23,10 @@ export async function PATCH(req: NextRequest, { params }: { params: Promise<{ id
     synopsisDueDate?: Date | null;
     notes?: string | null;
   } = {};
-  if (body.title !== undefined) data.title = String(body.title).trim();
+  if (body.title !== undefined) {
+    // A blank title goes back to the placeholder so the student is prompted to add it.
+    data.title = String(body.title).trim() || "Thesis title to be added by the student";
+  }
   if (body.studentName !== undefined) data.studentName = String(body.studentName).trim();
   if (body.personId !== undefined) {
     const pid = body.personId ? String(body.personId) : null;

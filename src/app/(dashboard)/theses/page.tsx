@@ -48,6 +48,7 @@ const PLACEHOLDER_TITLE = "Thesis title to be added by the student";
 interface PersonLite {
   id: string;
   name: string;
+  email?: string | null;
   portalEnabled?: boolean;
 }
 
@@ -177,7 +178,19 @@ export default function ThesesPage() {
 
   const [editing, setEditing] = useState<Thesis | null>(null);
   const [msEdit, setMsEdit] = useState<Milestone[]>([]);
-  const [editFields, setEditFields] = useState({ title: "", studentName: "", personId: "", status: "", startDate: "", expectedEndDate: "" });
+  const [editFields, setEditFields] = useState({
+    title: "",
+    studentName: "",
+    personId: "",
+    degree: "MASTERS",
+    status: "",
+    startDate: "",
+    expectedEndDate: "",
+    synopsisDueDate: "",
+  });
+  const [selectedIds, setSelectedIds] = useState<Set<string>>(new Set());
+  const [peopleQuery, setPeopleQuery] = useState("");
+  const [creating, setCreating] = useState(false);
 
   const [instrTarget, setInstrTarget] = useState<Thesis | null>(null);
   const [instrText, setInstrText] = useState("");
@@ -208,15 +221,27 @@ export default function ThesesPage() {
 
   async function createThesis(e: React.FormEvent<HTMLFormElement>) {
     e.preventDefault();
+    if (selectedIds.size === 0 || creating) return;
     const fd = new FormData(e.currentTarget);
     setAddNote("");
+    setCreating(true);
     try {
-      const res = await apiPost("/api/theses", Object.fromEntries(fd));
-      setAddNote(res?.emailNote ?? "Thesis created.");
+      const res = await apiPost("/api/theses", {
+        degree: addDegree,
+        personIds: Array.from(selectedIds),
+        startDate: fd.get("startDate") || undefined,
+        expectedEndDate: fd.get("expectedEndDate") || undefined,
+        synopsisDueDate: fd.get("synopsisDueDate") || undefined,
+      });
+      setAddNote(res?.summary ?? "Done.");
+      setSelectedIds(new Set());
+      setPeopleQuery("");
       setShowAdd(false);
       refetch();
     } catch {
-      setAddNote("Could not create the thesis. Choose a student, or type a student name and a title.");
+      setAddNote("Could not add the students. Please try again.");
+    } finally {
+      setCreating(false);
     }
   }
 
@@ -224,12 +249,14 @@ export default function ThesesPage() {
     setEditing(t);
     setMsEdit(parseMs(t.milestones));
     setEditFields({
-      title: t.title,
+      title: t.title === PLACEHOLDER_TITLE ? "" : t.title,
       studentName: t.studentName,
       personId: t.personId ?? "",
+      degree: t.degree,
       status: t.status,
       startDate: t.startDate ? t.startDate.slice(0, 10) : "",
       expectedEndDate: t.expectedEndDate ? t.expectedEndDate.slice(0, 10) : "",
+      synopsisDueDate: t.synopsisDueDate ? t.synopsisDueDate.slice(0, 10) : "",
     });
   }
 
@@ -305,54 +332,107 @@ export default function ThesesPage() {
                   </p>
                 </div>
                 <div>
-                  <Label>Student</Label>
-                  <Select name="personId" className="mt-1" defaultValue="">
-                    <option value="">Not linked (type a name below)</option>
-                    {people?.map((p) => (
-                      <option key={p.id} value={p.id}>
-                        {p.name}
-                        {p.portalEnabled ? "" : " (portal not enabled)"}
-                      </option>
-                    ))}
-                  </Select>
+                  {(() => {
+                    const haveThesis = new Set(theses?.filter((t) => t.degree === addDegree && t.personId).map((t) => t.personId as string));
+                    const q = peopleQuery.trim().toLowerCase();
+                    const list = (people ?? []).filter((p) => !q || p.name.toLowerCase().includes(q));
+                    const selectable = list.filter((p) => !haveThesis.has(p.id));
+                    const allSelected = selectable.length > 0 && selectable.every((p) => selectedIds.has(p.id));
+                    return (
+                      <>
+                        <div className="mb-1 flex items-center justify-between">
+                          <Label>Students ({selectedIds.size} selected)</Label>
+                          <button
+                            type="button"
+                            className="text-xs text-teal-700 hover:underline"
+                            onClick={() =>
+                              setSelectedIds((prev) => {
+                                const next = new Set(prev);
+                                if (allSelected) selectable.forEach((p) => next.delete(p.id));
+                                else selectable.forEach((p) => next.add(p.id));
+                                return next;
+                              })
+                            }
+                          >
+                            {allSelected ? "Clear shown" : "Select all shown"}
+                          </button>
+                        </div>
+                        <Input
+                          value={peopleQuery}
+                          onChange={(e) => setPeopleQuery(e.target.value)}
+                          placeholder="Search students…"
+                          className="mb-2 h-8 text-sm"
+                        />
+                        <div className="max-h-56 space-y-1 overflow-y-auto rounded-xl border border-slate-200 p-2">
+                          {list.length === 0 ? (
+                            <p className="p-2 text-xs text-slate-400">
+                              {people?.length ? "No match." : "No people yet. Add them in the People section first."}
+                            </p>
+                          ) : (
+                            list.map((p) => {
+                              const has = haveThesis.has(p.id);
+                              return (
+                                <label
+                                  key={p.id}
+                                  className={`flex items-center gap-2 rounded-lg px-2 py-1.5 ${has ? "opacity-50" : "cursor-pointer hover:bg-slate-50"}`}
+                                >
+                                  <input
+                                    type="checkbox"
+                                    disabled={has}
+                                    checked={selectedIds.has(p.id)}
+                                    onChange={() =>
+                                      setSelectedIds((prev) => {
+                                        const next = new Set(prev);
+                                        if (next.has(p.id)) next.delete(p.id);
+                                        else next.add(p.id);
+                                        return next;
+                                      })
+                                    }
+                                  />
+                                  <span className="text-sm text-slate-700">{p.name}</span>
+                                  <span className="text-xs text-slate-400">
+                                    {has
+                                      ? `already has a ${addDegree === "PHD" ? "PhD" : "Masters"} thesis`
+                                      : [!p.email ? "no email" : "", p.portalEnabled ? "" : "no portal access"].filter(Boolean).join(" · ")}
+                                  </span>
+                                </label>
+                              );
+                            })
+                          )}
+                        </div>
+                      </>
+                    );
+                  })()}
                   <p className="mt-1 text-xs text-slate-400">
-                    Pick a student and they are emailed automatically. They fill in their own title, dates and progress in their Team Portal.
+                    Each student is emailed automatically and fills in their own title, dates and progress in their Team Portal. You can edit anything afterwards.
                   </p>
-                </div>
-                <div>
-                  <Label>Student name (only if not picked above)</Label>
-                  <Input name="studentName" className="mt-1" />
-                </div>
-                <div>
-                  <Label>Thesis title (optional if you picked a student)</Label>
-                  <Textarea name="title" rows={2} className="mt-1" placeholder="Leave blank to let the student add it" />
                 </div>
                 <div className="grid grid-cols-2 gap-3">
                   <div>
-                    <Label>Start date</Label>
+                    <Label>Start date (optional)</Label>
                     <Input name="startDate" type="date" className="mt-1" />
                   </div>
                   <div>
-                    <Label>Expected end</Label>
+                    <Label>Expected end (optional)</Label>
                     <Input name="expectedEndDate" type="date" className="mt-1" />
                   </div>
                 </div>
                 <div>
-                  <Label>Synopsis submission due</Label>
+                  <Label>Synopsis submission due (optional)</Label>
                   <Input name="synopsisDueDate" type="date" className="mt-1" />
                   <p className="mt-1 text-xs text-slate-400">
-                    The synopsis step is placed early in the timeline and ends on this date. If left blank it defaults to 6 weeks after the start.
+                    The synopsis step is placed early in the timeline and ends on this date. Blank means 6 weeks after the start.
                   </p>
                 </div>
-                <div>
-                  <Label>Status</Label>
-                  <Select name="status" defaultValue="ONGOING" className="mt-1">
-                    {THESIS_STATUSES.map((s) => (
-                      <option key={s.value} value={s.value}>{s.label}</option>
-                    ))}
-                  </Select>
-                </div>
-                <Button type="submit" className="w-full">Create Thesis</Button>
+                <Button type="submit" disabled={selectedIds.size === 0 || creating} className="w-full gap-2">
+                  {creating ? (
+                    <>
+                      <Loader2 className="h-4 w-4 animate-spin" /> Adding…
+                    </>
+                  ) : (
+                    `Add ${selectedIds.size || ""} student${selectedIds.size === 1 ? "" : "s"}`
+                  )}
+                </Button>
               </form>
             </DialogContent>
           </DialogRoot>
@@ -523,6 +603,23 @@ export default function ThesesPage() {
                 <Input type="date" value={editFields.expectedEndDate} onChange={(e) => setEditFields((f) => ({ ...f, expectedEndDate: e.target.value }))} className="mt-1" />
               </div>
             </div>
+            <div className="grid grid-cols-2 gap-3">
+              <div>
+                <Label>Degree</Label>
+                <Select value={editFields.degree} onChange={(e) => setEditFields((f) => ({ ...f, degree: e.target.value }))} className="mt-1">
+                  {DEGREES.map((x) => (
+                    <option key={x.value} value={x.value}>{x.label}</option>
+                  ))}
+                </Select>
+              </div>
+              <div>
+                <Label>Synopsis due</Label>
+                <Input type="date" value={editFields.synopsisDueDate} onChange={(e) => setEditFields((f) => ({ ...f, synopsisDueDate: e.target.value }))} className="mt-1" />
+              </div>
+            </div>
+            <p className="-mt-2 text-xs text-slate-400">
+              Changing the synopsis due date does not move the milestones below. Adjust the dates there yourself.
+            </p>
 
             <div>
               <div className="mb-1 flex items-center justify-between">

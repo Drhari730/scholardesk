@@ -8,6 +8,7 @@ const APP_URL =
   process.env.NEXT_PUBLIC_APP_URL ?? "https://scholardesk-production-55cf.up.railway.app";
 
 const PLACEHOLDER_TITLE = "Thesis title to be added by the student";
+const MAX_BULK = 60;
 
 function addMonths(d: Date, m: number) {
   const x = new Date(d);
@@ -15,58 +16,37 @@ function addMonths(d: Date, m: number) {
   return x;
 }
 
-export async function GET() {
-  const theses = await prisma.thesis.findMany({
-    orderBy: [{ degree: "asc" }, { createdAt: "desc" }],
-    include: { person: { select: { id: true, name: true, portalEnabled: true } } },
-  });
-  return NextResponse.json(theses);
+type PersonRow = { id: string; name: string; email: string | null; portalEnabled: boolean };
+
+interface Plan {
+  degree: "PHD" | "MASTERS";
+  start: Date;
+  end: Date;
+  synopsisDue: Date;
+  status: string;
+  supervisor: string | null;
+  notes: string | null;
+  milestones?: string;
 }
 
-export async function POST(req: NextRequest) {
-  const body = await req.json().catch(() => ({}));
-
-  const personId = body.personId ? String(body.personId) : null;
-  const person = personId ? await prisma.person.findUnique({ where: { id: personId } }) : null;
-
-  const studentName = person ? person.name : body.studentName ? String(body.studentName).trim() : "";
-  if (!studentName) {
-    return NextResponse.json({ error: "Choose a student, or type a student name." }, { status: 400 });
-  }
-  // A linked student can fill in the title themselves; an unlinked thesis needs one now.
-  const typedTitle = body.title ? String(body.title).trim() : "";
-  if (!typedTitle && !person) {
-    return NextResponse.json({ error: "Add a thesis title, or link a portal student who will add it." }, { status: 400 });
-  }
-
-  const degree = body.degree === "PHD" ? "PHD" : "MASTERS";
-  const start = body.startDate ? new Date(body.startDate) : new Date();
-  const end = body.expectedEndDate
-    ? new Date(body.expectedEndDate)
-    : addMonths(start, degree === "PHD" ? 48 : 24);
-  const synopsisDue = body.synopsisDueDate
-    ? new Date(body.synopsisDueDate)
-    : new Date(start.getTime() + DEFAULT_SYNOPSIS_DAYS * 864e5);
-
-  const milestones = body.milestones ?? JSON.stringify(seedMilestones(degree, start, end, synopsisDue));
-
+/** Create one thesis and (for a linked student) email them. */
+async function createOne(plan: Plan, person: PersonRow | null, typedName: string, typedTitle: string) {
   const thesis = await prisma.thesis.create({
     data: {
       title: typedTitle || PLACEHOLDER_TITLE,
-      studentName,
+      studentName: person ? person.name : typedName,
       personId: person?.id ?? null,
-      degree,
-      status: body.status || "ONGOING",
-      supervisor: body.supervisor || null,
-      startDate: start,
-      expectedEndDate: end,
-      synopsisDueDate: synopsisDue,
-      milestones,
-      notes: body.notes || null,
+      degree: plan.degree,
+      status: plan.status,
+      supervisor: plan.supervisor,
+      startDate: plan.start,
+      expectedEndDate: plan.end,
+      synopsisDueDate: plan.synopsisDue,
+      milestones: plan.milestones ?? JSON.stringify(seedMilestones(plan.degree, plan.start, plan.end, plan.synopsisDue)),
+      notes: plan.notes,
     },
   });
 
-  // Email the student so they can fill in their own details.
   let emailSent = false;
   let emailNote = "";
   if (!person) {
@@ -84,10 +64,10 @@ export async function POST(req: NextRequest) {
     const branding = await getEmailBranding();
     const template = thesisInviteEmail({
       name: person.name,
-      degreeLabel: degree === "PHD" ? "PhD" : "Masters",
+      degreeLabel: plan.degree === "PHD" ? "PhD" : "Masters",
       loginUrl,
       hasPortalAccess: person.portalEnabled,
-      synopsisDueDate: synopsisDue.toLocaleDateString("en-IN", { day: "numeric", month: "short", year: "numeric" }),
+      synopsisDueDate: plan.synopsisDue.toLocaleDateString("en-IN", { day: "numeric", month: "short", year: "numeric" }),
       supervisorName: branding.name,
     });
     const result = await sendEmail({ to: person.email, ...template, category: "team" });
@@ -99,6 +79,83 @@ export async function POST(req: NextRequest) {
       emailNote += " They don't have portal access yet. Enable it in People so they can sign in.";
     }
   }
+  return { thesis, emailSent, emailNote };
+}
 
-  return NextResponse.json({ ...thesis, emailSent, emailNote }, { status: 201 });
+export async function GET() {
+  const theses = await prisma.thesis.findMany({
+    orderBy: [{ degree: "asc" }, { createdAt: "desc" }],
+    include: { person: { select: { id: true, name: true, portalEnabled: true } } },
+  });
+  return NextResponse.json(theses);
+}
+
+export async function POST(req: NextRequest) {
+  const body = await req.json().catch(() => ({}));
+
+  const degree: "PHD" | "MASTERS" = body.degree === "PHD" ? "PHD" : "MASTERS";
+  const start = body.startDate ? new Date(body.startDate) : new Date();
+  const end = body.expectedEndDate ? new Date(body.expectedEndDate) : addMonths(start, degree === "PHD" ? 48 : 24);
+  const synopsisDue = body.synopsisDueDate
+    ? new Date(body.synopsisDueDate)
+    : new Date(start.getTime() + DEFAULT_SYNOPSIS_DAYS * 864e5);
+  const plan: Plan = {
+    degree,
+    start,
+    end,
+    synopsisDue,
+    status: body.status || "ONGOING",
+    supervisor: body.supervisor || null,
+    notes: body.notes || null,
+    milestones: body.milestones ?? undefined,
+  };
+
+  // ---- Several students at once ----
+  if (Array.isArray(body.personIds)) {
+    const ids = Array.from(new Set(body.personIds.map((x: unknown) => String(x)).filter(Boolean))) as string[];
+    if (ids.length === 0) {
+      return NextResponse.json({ error: "Choose at least one student." }, { status: 400 });
+    }
+    if (ids.length > MAX_BULK) {
+      return NextResponse.json({ error: `Please add at most ${MAX_BULK} students at a time.` }, { status: 400 });
+    }
+
+    const created: { id: string; studentName: string; emailSent: boolean; emailNote: string }[] = [];
+    const skipped: { name: string; reason: string }[] = [];
+    for (const id of ids) {
+      const person = (await prisma.person.findUnique({ where: { id } })) as PersonRow | null;
+      if (!person) {
+        skipped.push({ name: id, reason: "person not found" });
+        continue;
+      }
+      const existing = await prisma.thesis.findFirst({ where: { personId: id, degree } });
+      if (existing) {
+        skipped.push({ name: person.name, reason: `already has a ${degree === "PHD" ? "PhD" : "Masters"} thesis` });
+        continue;
+      }
+      const r = await createOne(plan, person, "", "");
+      created.push({ id: r.thesis.id, studentName: person.name, emailSent: r.emailSent, emailNote: r.emailNote });
+    }
+
+    const emailed = created.filter((c) => c.emailSent).length;
+    const parts = [`Added ${created.length} student${created.length === 1 ? "" : "s"}; ${emailed} emailed.`];
+    const notEmailed = created.filter((c) => !c.emailSent);
+    if (notEmailed.length) parts.push(`Not emailed: ${notEmailed.map((c) => `${c.studentName} (${c.emailNote.replace(/\.$/, "")})`).join("; ")}.`);
+    if (skipped.length) parts.push(`Skipped: ${skipped.map((s) => `${s.name} (${s.reason})`).join("; ")}.`);
+    return NextResponse.json({ created, skipped, summary: parts.join(" ") }, { status: created.length ? 201 : 200 });
+  }
+
+  // ---- One student (linked or typed) ----
+  const personId = body.personId ? String(body.personId) : null;
+  const person = personId ? ((await prisma.person.findUnique({ where: { id: personId } })) as PersonRow | null) : null;
+  const typedName = body.studentName ? String(body.studentName).trim() : "";
+  if (!person && !typedName) {
+    return NextResponse.json({ error: "Choose a student, or type a student name." }, { status: 400 });
+  }
+  const typedTitle = body.title ? String(body.title).trim() : "";
+  if (!typedTitle && !person) {
+    return NextResponse.json({ error: "Add a thesis title, or link a portal student who will add it." }, { status: 400 });
+  }
+  const r = await createOne(plan, person, typedName, typedTitle);
+  return NextResponse.json({ ...r.thesis, emailSent: r.emailSent, emailNote: r.emailNote, summary: r.emailNote }, { status: 201 });
 }
